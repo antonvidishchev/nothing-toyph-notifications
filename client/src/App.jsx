@@ -78,7 +78,7 @@ export default function App() {
           onMouseEnter={(e) => (e.target.style.color = '#66b3ff')}
           onMouseLeave={(e) => (e.target.style.color = '#4da6ff')}
         >
-          Toyph applicationpplicatio
+          Toyph application
         </a>{' '}
         to deploy patterns with effects on your phone.
         <br />
