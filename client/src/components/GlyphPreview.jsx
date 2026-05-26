@@ -39,7 +39,6 @@ export default function GlyphPreview({ brightness }) {
           style={{
             width: CELL_SIZE,
             height: CELL_SIZE,
-            borderRadius: '50%',
             backgroundColor: isActive ? brightnessToColor(level) : 'transparent',
             flexShrink: 0,
           }}
