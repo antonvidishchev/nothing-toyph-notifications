@@ -358,7 +358,6 @@ export default function GlyphGrid({ grid: externalGrid, onGridChange } = {}) {
           style={{
             width: CELL_SIZE,
             height: CELL_SIZE,
-            borderRadius: '50%',
             backgroundColor: isActive ? brightnessToColor(baseBrightness) : 'transparent',
             border: isActive ? '1px solid #333' : 'none',
             cursor: isActive ? 'pointer' : 'default',

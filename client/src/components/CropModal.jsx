@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import CropArea from './CropArea.jsx';
 import GlyphPreview from './GlyphPreview.jsx';
+import useMediaQuery from '../hooks/useMediaQuery.js';
 import {
   CROP_SIZE,
   calcInitialState,
@@ -145,6 +146,9 @@ export default function CropModal({
   // null until the first successful canvas extraction after image loads.
   // Passed to GlyphPreview for rendering and to onConfirm when Confirm is clicked.
   const [previewBrightness, setPreviewBrightness] = useState(null);
+
+  // ─── Responsive layout ───────────────────────────────────────────────────────
+  const isWide = useMediaQuery('(min-width: 700px)');
 
   // ─── Load image from file when modal opens or file changes ──────────────────
   useEffect(() => {
@@ -409,7 +413,7 @@ export default function CropModal({
           pointerEvents: isAnimatingOut ? 'none' : undefined,
         }}
       >
-        {/* Modal panel — centered, dark theme */}
+        {/* Modal panel — centered, dark theme, responsive */}
         <div
           data-testid="crop-modal-panel"
           onClick={stopPropagation}
@@ -422,194 +426,219 @@ export default function CropModal({
             display: 'flex',
             flexDirection: 'column',
             gap: '16px',
-            width: '360px',
+            width: isWide ? '680px' : '360px',
             maxWidth: '90vw',
+            maxHeight: '90vh',
             color: '#fff',
           }}
         >
-          {/* Crop area — image with circular mask, pan/zoom interaction */}
-          <CropArea
-            imgSrc={imgSrc}
-            imgNaturalWidth={imgNaturalWidth}
-            imgNaturalHeight={imgNaturalHeight}
-            zoom={zoom}
-            panX={panX}
-            panY={panY}
-            minZoom={minZoom}
-            maxZoom={maxZoom}
-            imgLoaded={imgLoaded}
-            imgError={imgError}
-            onPan={handlePan}
-            onZoom={handleZoom}
-            onImageLoad={handleImageLoad}
-            onImageError={handleImageError}
-            imgRef={imgRef}
-          />
-
-          {/* Zoom slider — two-way bound with crop area zoom */}
-          <input
-            data-testid="zoom-slider"
-            type="range"
-            min="0"
-            max="100"
-            step="0.1"
-            value={sliderValue}
-            disabled={!imgLoaded}
-            onChange={handleSliderChange}
+          {/* Scrollable body — everything except button bar */}
+          <div
+            data-testid="crop-modal-body"
             style={{
-              width: '100%',
-              accentColor: '#fff',
-              cursor: imgLoaded ? 'pointer' : 'not-allowed',
-              backgroundColor: 'transparent',
-              opacity: imgLoaded ? 1 : 0.4,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+              overflowY: 'auto',
+              flex: 1,
+              minHeight: 0,
             }}
-          />
-
-          {/* Brightness slider + synced textbox */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <label
-              htmlFor="brightness-slider-input"
-              style={{ fontSize: '12px', color: '#aaa', minWidth: '60px', flexShrink: 0 }}
+          >
+            {/* Top section — side-by-side on wide, stacked on narrow */}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: isWide ? 'row' : 'column',
+                gap: '16px',
+                alignItems: isWide ? 'flex-start' : 'center',
+              }}
             >
-              Brightness
-            </label>
+              {/* Crop area — image with circular mask, pan/zoom interaction */}
+              <CropArea
+                imgSrc={imgSrc}
+                imgNaturalWidth={imgNaturalWidth}
+                imgNaturalHeight={imgNaturalHeight}
+                zoom={zoom}
+                panX={panX}
+                panY={panY}
+                minZoom={minZoom}
+                maxZoom={maxZoom}
+                imgLoaded={imgLoaded}
+                imgError={imgError}
+                onPan={handlePan}
+                onZoom={handleZoom}
+                onImageLoad={handleImageLoad}
+                onImageError={handleImageError}
+                imgRef={imgRef}
+              />
+
+              {/* Live glyph preview — miniature 13x13 grid showing crop result */}
+              <GlyphPreview brightness={previewBrightness} />
+            </div>
+
+            {/* Zoom slider — two-way bound with crop area zoom */}
             <input
-              id="brightness-slider-input"
-              data-testid="brightness-slider"
+              data-testid="zoom-slider"
               type="range"
               min="0"
               max="100"
-              step="1"
-              value={brightness}
+              step="0.1"
+              value={sliderValue}
               disabled={!imgLoaded}
-              onChange={handleBrightnessSliderChange}
+              onChange={handleSliderChange}
               style={{
-                flex: 1,
+                width: '100%',
                 accentColor: '#fff',
                 cursor: imgLoaded ? 'pointer' : 'not-allowed',
                 backgroundColor: 'transparent',
                 opacity: imgLoaded ? 1 : 0.4,
               }}
             />
-            <input
-              data-testid="brightness-text"
-              type="text"
-              value={brightnessText}
-              disabled={!imgLoaded}
-              onChange={handleBrightnessTextChange}
-              onBlur={handleBrightnessTextBlur}
-              onKeyDown={handleBrightnessTextKeyDown}
+
+            {/* Brightness slider + synced textbox */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <label
+                htmlFor="brightness-slider-input"
+                style={{ fontSize: '12px', color: '#aaa', minWidth: '60px', flexShrink: 0 }}
+              >
+                Brightness
+              </label>
+              <input
+                id="brightness-slider-input"
+                data-testid="brightness-slider"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={brightness}
+                disabled={!imgLoaded}
+                onChange={handleBrightnessSliderChange}
+                style={{
+                  flex: 1,
+                  accentColor: '#fff',
+                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
+                  backgroundColor: 'transparent',
+                  opacity: imgLoaded ? 1 : 0.4,
+                }}
+              />
+              <input
+                data-testid="brightness-text"
+                type="text"
+                value={brightnessText}
+                disabled={!imgLoaded}
+                onChange={handleBrightnessTextChange}
+                onBlur={handleBrightnessTextBlur}
+                onKeyDown={handleBrightnessTextKeyDown}
+                style={{
+                  width: '40px',
+                  textAlign: 'center',
+                  backgroundColor: '#111',
+                  color: '#fff',
+                  border: '1px solid #333',
+                  borderRadius: '4px',
+                  padding: '2px 4px',
+                  fontSize: '12px',
+                  opacity: imgLoaded ? 1 : 0.4,
+                  flexShrink: 0,
+                }}
+              />
+            </div>
+
+            {/* Color mode segmented switch (5 Colors | 2 Colors) */}
+            <div
+              data-testid="color-mode-switch"
+              role="radiogroup"
+              aria-label="Color mode"
               style={{
-                width: '40px',
-                textAlign: 'center',
-                backgroundColor: '#111',
-                color: '#fff',
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
                 border: '1px solid #333',
-                borderRadius: '4px',
-                padding: '2px 4px',
-                fontSize: '12px',
+                borderRadius: '6px',
+                overflow: 'hidden',
                 opacity: imgLoaded ? 1 : 0.4,
-                flexShrink: 0,
-              }}
-            />
-          </div>
-
-          {/* Color mode segmented switch (5 Colors | 2 Colors) */}
-          <div
-            data-testid="color-mode-switch"
-            role="radiogroup"
-            aria-label="Color mode"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              border: '1px solid #333',
-              borderRadius: '6px',
-              overflow: 'hidden',
-              opacity: imgLoaded ? 1 : 0.4,
-            }}
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={colorMode === COLOR_MODE_FIVE}
-              data-testid="color-mode-5-button"
-              disabled={!imgLoaded}
-              onClick={() => handleColorModeSelect(COLOR_MODE_FIVE)}
-              style={{
-                backgroundColor: colorMode === COLOR_MODE_FIVE ? '#fff' : '#111',
-                color: colorMode === COLOR_MODE_FIVE ? '#111' : '#fff',
-                border: 'none',
-                borderRight: '1px solid #333',
-                padding: '6px 10px',
-                fontSize: '12px',
-                fontWeight: colorMode === COLOR_MODE_FIVE ? 'bold' : 'normal',
-                cursor: imgLoaded ? 'pointer' : 'not-allowed',
               }}
             >
-              5 Colors
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={colorMode === COLOR_MODE_TWO}
-              data-testid="color-mode-2-button"
-              disabled={!imgLoaded}
-              onClick={() => handleColorModeSelect(COLOR_MODE_TWO)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={colorMode === COLOR_MODE_FIVE}
+                data-testid="color-mode-5-button"
+                disabled={!imgLoaded}
+                onClick={() => handleColorModeSelect(COLOR_MODE_FIVE)}
+                style={{
+                  backgroundColor: colorMode === COLOR_MODE_FIVE ? '#fff' : '#111',
+                  color: colorMode === COLOR_MODE_FIVE ? '#111' : '#fff',
+                  border: 'none',
+                  borderRight: '1px solid #333',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: colorMode === COLOR_MODE_FIVE ? 'bold' : 'normal',
+                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
+                }}
+              >
+                5 Colors
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={colorMode === COLOR_MODE_TWO}
+                data-testid="color-mode-2-button"
+                disabled={!imgLoaded}
+                onClick={() => handleColorModeSelect(COLOR_MODE_TWO)}
+                style={{
+                  backgroundColor: colorMode === COLOR_MODE_TWO ? '#fff' : '#111',
+                  color: colorMode === COLOR_MODE_TWO ? '#111' : '#fff',
+                  border: 'none',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: colorMode === COLOR_MODE_TWO ? 'bold' : 'normal',
+                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
+                }}
+              >
+                2 Colors
+              </button>
+            </div>
+
+            <label
+              data-testid="invert-colors-toggle"
               style={{
-                backgroundColor: colorMode === COLOR_MODE_TWO ? '#fff' : '#111',
-                color: colorMode === COLOR_MODE_TWO ? '#111' : '#fff',
-                border: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                border: '1px solid #333',
+                borderRadius: '6px',
                 padding: '6px 10px',
                 fontSize: '12px',
-                fontWeight: colorMode === COLOR_MODE_TWO ? 'bold' : 'normal',
                 cursor: imgLoaded ? 'pointer' : 'not-allowed',
+                opacity: imgLoaded ? 1 : 0.4,
+                userSelect: 'none',
               }}
             >
-              2 Colors
-            </button>
+              <input
+                data-testid="invert-colors-checkbox"
+                type="checkbox"
+                checked={isInverted}
+                disabled={!imgLoaded}
+                onChange={(e) => setIsInverted(e.target.checked)}
+                style={{
+                  accentColor: '#fff',
+                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
+                }}
+              />
+              <span style={{ color: '#fff', fontWeight: isInverted ? 'bold' : 'normal' }}>
+                Invert Colors
+              </span>
+            </label>
           </div>
 
-          <label
-            data-testid="invert-colors-toggle"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              border: '1px solid #333',
-              borderRadius: '6px',
-              padding: '6px 10px',
-              fontSize: '12px',
-              cursor: imgLoaded ? 'pointer' : 'not-allowed',
-              opacity: imgLoaded ? 1 : 0.4,
-              userSelect: 'none',
-            }}
-          >
-            <input
-              data-testid="invert-colors-checkbox"
-              type="checkbox"
-              checked={isInverted}
-              disabled={!imgLoaded}
-              onChange={(e) => setIsInverted(e.target.checked)}
-              style={{
-                accentColor: '#fff',
-                cursor: imgLoaded ? 'pointer' : 'not-allowed',
-              }}
-            />
-            <span style={{ color: '#fff', fontWeight: isInverted ? 'bold' : 'normal' }}>
-              Invert Colors
-            </span>
-          </label>
-
-          {/* Live glyph preview — miniature 13x13 grid showing crop result */}
-          <GlyphPreview brightness={previewBrightness} />
-
-          {/* Button bar */}
+          {/* Button bar — always visible at bottom, outside scroll container */}
           <div
             data-testid="crop-modal-button-bar"
             style={{
               display: 'flex',
               gap: '12px',
               justifyContent: 'flex-end',
+              flexShrink: 0,
             }}
           >
             {/* Cancel — gray, secondary */}
