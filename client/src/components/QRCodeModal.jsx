@@ -69,6 +69,19 @@ export default function QRCodeModal({ isOpen, brightness, onClose }) {
     }
   }, [isOpen, brightness, renderQR]);
 
+  // Re-trigger QR render when the canvas element mounts into the DOM.
+  // ModalShell defers mounting children by one render cycle, so the canvas
+  // may not exist when the above effect first fires.
+  const canvasCallbackRef = useCallback(
+    (node) => {
+      canvasRef.current = node;
+      if (node && isOpen && !isGridEmpty(brightness)) {
+        renderQR();
+      }
+    },
+    [isOpen, brightness, renderQR],
+  );
+
   useEffect(() => {
     return () => clearTimeout(copiedTimerRef.current);
   }, []);
@@ -149,7 +162,11 @@ export default function QRCodeModal({ isOpen, brightness, onClose }) {
         ) : (
           <>
             <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>
-              <canvas ref={canvasRef} data-testid="qr-canvas" style={{ borderRadius: '8px' }} />
+              <canvas
+                ref={canvasCallbackRef}
+                data-testid="qr-canvas"
+                style={{ borderRadius: '8px' }}
+              />
             </div>
 
             <button

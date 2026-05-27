@@ -25,10 +25,17 @@ function makeGrid(fill = 0) {
   return new Array(169).fill(fill);
 }
 
-function StatefulQRCodeModal({ brightness = makeGrid(1024) }) {
-  const [isOpen, setIsOpen] = useState(true);
+function StatefulQRCodeModal({ brightness = makeGrid(1024), initialOpen = true }) {
+  const [isOpen, setIsOpen] = useState(initialOpen);
 
-  return <QRCodeModal isOpen={isOpen} brightness={brightness} onClose={() => setIsOpen(false)} />;
+  return (
+    <>
+      <button data-testid="open-qr" onClick={() => setIsOpen(true)}>
+        Open
+      </button>
+      <QRCodeModal isOpen={isOpen} brightness={brightness} onClose={() => setIsOpen(false)} />
+    </>
+  );
 }
 
 describe('QRCodeModal', () => {
@@ -216,6 +223,25 @@ describe('QRCodeModal', () => {
     });
 
     expect(screen.queryByTestId('qr-modal-backdrop')).not.toBeInTheDocument();
+  });
+
+  it('renders QR canvas when transitioning from closed to open', async () => {
+    const QRCodeLib = await import('qrcode');
+    QRCodeLib.default.toCanvas.mockClear();
+
+    render(<StatefulQRCodeModal initialOpen={false} />);
+
+    expect(screen.queryByTestId('qr-canvas')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('open-qr'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('qr-canvas')).toBeInTheDocument();
+    });
+
+    expect(QRCodeLib.default.toCanvas).toHaveBeenCalled();
   });
 
   it('does not render import pattern controls', async () => {
