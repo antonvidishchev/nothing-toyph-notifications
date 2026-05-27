@@ -5,7 +5,8 @@
  * quantized to the 5 discrete GlyphMatrix brightness levels.
  */
 
-import { GRID_SIZE, TOTAL_CELLS, CIRCULAR_MASK } from './gridConstants.js';
+import { GRID_SIZE, TOTAL_CELLS } from './gridConstants.js';
+import { maskGrid } from './gridHelpers.js';
 
 /**
  * Convert an RGBA pixel to grayscale luminance (0–255).
@@ -62,7 +63,7 @@ export function quantizeBrightness(gray) {
  * @returns {number[]} New array with inactive positions zeroed
  */
 export function applyCircularMask(grid) {
-  return grid.map((val, i) => (CIRCULAR_MASK[i] ? val : 0));
+  return maskGrid(grid);
 }
 
 /**
@@ -201,7 +202,7 @@ export function processPixelDataWithBrightness(pixelData, brightness = 50, only2
  * @param {File} file - Image file
  * @returns {Promise<number[]|null>} Grid array or null on failure
  */
-function tryCanvasProcessing(file) {
+export function tryCanvasProcessing(file) {
   return new Promise((resolve) => {
     try {
       // Check if Canvas API is available (e.g., not in a worker or unsupported env)
@@ -286,27 +287,4 @@ export function validateImageFile(file) {
   if (!mimeOk && !extOk) {
     throw new Error('Unsupported file format. Please use PNG, JPEG, GIF, or WebP.');
   }
-}
-
-/**
- * Load an image file, resize to 13×13, and convert to a quantized brightness grid.
- *
- * Handles:
- * - Any image size (resized to 13×13)
- * - Transparent PNGs (composited against black background)
- * - Animated GIFs (first frame only)
- * - Non-square images (stretched to fill 13×13)
- *
- * @param {File} file - Image file (PNG, JPEG, GIF, WebP)
- * @returns {Promise<number[]>} 169-element quantized brightness grid with mask
- * @throws {Error} If the file format is unsupported or cannot be processed
- */
-export async function processImageFile(file) {
-  validateImageFile(file);
-  const canvasResult = await tryCanvasProcessing(file);
-  if (canvasResult !== null) {
-    return canvasResult;
-  }
-
-  throw new Error('Unable to process image in this browser environment.');
 }

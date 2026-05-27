@@ -9,7 +9,7 @@ import {
   BRIGHTNESS_LEVELS,
 } from '../../utils/gridConstants.js';
 import { validateImageFile } from '../../utils/imageProcessing.js';
-import { downloadExportJSON } from '../../utils/jsonIO.js';
+import { downloadExportJSON, parseImportFile } from '../../utils/jsonIO.js';
 
 function clearColorModeCookie() {
   document.cookie = 'glyph_color_mode=; path=/; max-age=0';
@@ -187,7 +187,7 @@ describe('GlyphGrid Component', () => {
     expect(activeCell.getAttribute('data-brightness')).toBe('0');
   });
 
-  it('switching to 2 Colors immediately binarizes existing active pixels', () => {
+  it('supports controlled mode and binarizes external grid values when switching to 2 Colors', () => {
     const firstActiveIndex = CIRCULAR_MASK.findIndex(Boolean);
     const secondActiveIndex = CIRCULAR_MASK.findIndex(
       (active, i) => active && i !== firstActiveIndex,
@@ -195,10 +195,17 @@ describe('GlyphGrid Component', () => {
     const initialGrid = new Array(TOTAL_CELLS).fill(0);
     initialGrid[firstActiveIndex] = 1500;
     initialGrid[secondActiveIndex] = 3500;
+    const onGridChangeSpy = vi.fn();
 
     function ControlledHarness() {
       const [grid, setGrid] = useState(initialGrid);
-      return <GlyphGrid grid={grid} onGridChange={setGrid} />;
+
+      function handleGridChange(next) {
+        onGridChangeSpy(next);
+        setGrid((prev) => (typeof next === 'function' ? next(prev) : next));
+      }
+
+      return <GlyphGrid grid={grid} onGridChange={handleGridChange} />;
     }
 
     render(<ControlledHarness />);
@@ -209,8 +216,12 @@ describe('GlyphGrid Component', () => {
 
     fireEvent.click(screen.getByTestId('main-color-mode-2-button'));
 
+    expect(onGridChangeSpy).toHaveBeenCalled();
     expect(firstCell.getAttribute('data-brightness')).toBe('0');
     expect(secondCell.getAttribute('data-brightness')).toBe('4095');
+
+    fireEvent.click(firstCell);
+    expect(firstCell.getAttribute('data-brightness')).toBe('4095');
   });
 
   it('in 2 Colors mode, click uses threshold toggle for non-binary values', () => {
@@ -424,6 +435,19 @@ describe('GlyphGrid Component', () => {
     expect(second.getAttribute('data-brightness')).toBe('1024');
     expect(third.getAttribute('data-brightness')).toBe('0');
   });
+
+  it('stops drag painting when the window blurs', () => {
+    const { container } = render(<GlyphGrid />);
+    const activeCells = container.querySelectorAll('[data-active="true"]');
+    const [first, second] = activeCells;
+
+    mouseDownLeft(first);
+    fireEvent.blur(window);
+    fireEvent.mouseEnter(second, { buttons: 1 });
+
+    expect(first.getAttribute('data-brightness')).toBe('1024');
+    expect(second.getAttribute('data-brightness')).toBe('0');
+  });
 });
 
 describe('Invert Colors Button', () => {
@@ -593,10 +617,10 @@ describe('Invert Colors Button', () => {
   it('has dark theme styling (dark background, white text)', () => {
     render(<GlyphGrid />);
     const button = screen.getByRole('button', { name: /invert colors/i });
-    const style = button.style;
-    // Check dark button background and light text
-    expect(style.backgroundColor).toBeTruthy();
-    expect(style.color).toBeTruthy();
+    const style = window.getComputedStyle(button);
+
+    expect(style.backgroundColor).toBe('rgb(51, 51, 51)');
+    expect(style.color).toBe('rgb(255, 255, 255)');
   });
 });
 
@@ -665,9 +689,10 @@ describe('Clear/Reset Button', () => {
   it('has dark theme styling (dark background, white text)', () => {
     render(<GlyphGrid />);
     const button = screen.getByRole('button', { name: /clear/i });
-    const style = button.style;
-    expect(style.backgroundColor).toBeTruthy();
-    expect(style.color).toBeTruthy();
+    const style = window.getComputedStyle(button);
+
+    expect(style.backgroundColor).toBe('rgb(51, 51, 51)');
+    expect(style.color).toBe('rgb(255, 255, 255)');
   });
 
   it('grid is editable after clear', () => {
@@ -724,12 +749,12 @@ describe('Upload Image → crop modal integration', () => {
     });
 
     fireEvent.click(screen.getByTestId('main-color-mode-2-button'));
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByTestId('main-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.click(screen.getByTestId('color-mode-5-button'));
+    fireEvent.click(screen.getByTestId('crop-color-mode-5-button'));
     expect(screen.getByTestId('main-color-mode-5-button')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('color-mode-5-button')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('crop-color-mode-5-button')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('selecting an invalid file shows upload error without opening the crop modal', async () => {
@@ -1037,13 +1062,98 @@ describe('Main screen brightness controls', () => {
   });
 });
 
+describe('JSON import handling', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('shows an import error when reading the selected file fails', async () => {
+    const { parseImportFile: realParseImportFile } = await vi.importActual('../../utils/jsonIO.js');
+    const originalFileReader = globalThis.FileReader;
+
+    class ErrorFileReader {
+      readAsText() {
+        setTimeout(() => this.onerror?.(new ProgressEvent('error')), 0);
+      }
+    }
+
+    parseImportFile.mockImplementation(realParseImportFile);
+    Object.defineProperty(globalThis, 'FileReader', {
+      value: ErrorFileReader,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      render(<GlyphGrid />);
+      const importInput = screen.getByTestId('json-import-input');
+      const file = new File(['{"brightness":[]}'], 'pattern.json', { type: 'application/json' });
+
+      await act(async () => {
+        fireEvent.change(importInput, { target: { files: [file] } });
+      });
+
+      expect(await screen.findByTestId('import-error')).toHaveTextContent('Failed to read file.');
+    } finally {
+      Object.defineProperty(globalThis, 'FileReader', {
+        value: originalFileReader,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
+  it('shows an import error for invalid JSON syntax', async () => {
+    const { parseImportFile: realParseImportFile } = await vi.importActual('../../utils/jsonIO.js');
+    parseImportFile.mockImplementation(realParseImportFile);
+
+    render(<GlyphGrid />);
+    const importInput = screen.getByTestId('json-import-input');
+    const file = new File(['{not valid json'], 'pattern.json', { type: 'application/json' });
+
+    await act(async () => {
+      fireEvent.change(importInput, { target: { files: [file] } });
+    });
+
+    expect(await screen.findByTestId('import-error')).toHaveTextContent(
+      'Failed to parse JSON: file contains invalid JSON syntax.',
+    );
+  });
+
+  it('ignores import change events when no file is selected', async () => {
+    const { container } = render(<GlyphGrid />);
+    const activeCell = container.querySelector('[data-active="true"]');
+    fireEvent.click(activeCell);
+    expect(activeCell.getAttribute('data-brightness')).toBe('1024');
+
+    const importInput = screen.getByTestId('json-import-input');
+    await act(async () => {
+      fireEvent.change(importInput, { target: { files: [] } });
+    });
+
+    expect(parseImportFile).not.toHaveBeenCalled();
+    expect(activeCell.getAttribute('data-brightness')).toBe('1024');
+    expect(screen.queryByTestId('import-error')).not.toBeInTheDocument();
+  });
+});
+
 describe('Pattern code copy button', () => {
   let writeTextMock;
+  const originalClipboard = navigator.clipboard;
 
   beforeEach(() => {
     writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: writeTextMock },
+      writable: true,
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: originalClipboard,
+      writable: true,
       configurable: true,
     });
   });
@@ -1076,6 +1186,46 @@ describe('Pattern code copy button', () => {
 
     expect(writeTextMock).toHaveBeenCalledWith(displayedPattern);
     expect(screen.getByTestId('share-copy-success')).toBeInTheDocument();
+  });
+
+  it('shows an error when the Clipboard API is unavailable', async () => {
+    const { container } = render(<GlyphGrid />);
+    const activeCell = container.querySelector('[data-active="true"]');
+    fireEvent.click(activeCell);
+
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      writable: true,
+      configurable: true,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('share-copy-button'));
+    });
+
+    expect(await screen.findByTestId('share-copy-error')).toHaveTextContent(
+      'Clipboard is unavailable in this browser context.',
+    );
+  });
+
+  it('shows an error when clipboard.writeText rejects', async () => {
+    const { container } = render(<GlyphGrid />);
+    const activeCell = container.querySelector('[data-active="true"]');
+    fireEvent.click(activeCell);
+
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      writable: true,
+      configurable: true,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('share-copy-button'));
+    });
+
+    expect(await screen.findByTestId('share-copy-error')).toHaveTextContent(
+      'Failed to copy pattern code.',
+    );
   });
 
   it('does not render inline pattern import controls on the main screen', () => {

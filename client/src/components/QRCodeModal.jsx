@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import QRCode from 'qrcode';
+import ModalShell from './ModalShell.jsx';
+import { isGridEmpty } from '../utils/gridHelpers.js';
 import { encodePattern } from '../utils/qrPayload.js';
 
-const FADE_OUT_DURATION = 150;
 const URI_PREFIX = 'glyphtoy://pattern/';
 
 let cachedLogo = null;
@@ -14,40 +15,22 @@ function getLogo() {
   return cachedLogo;
 }
 
-function isEmptyGrid(brightness) {
-  return brightness.every((v) => v === 0);
-}
-
 export default function QRCodeModal({ isOpen, brightness, onClose }) {
-  const [isMounted, setIsMounted] = useState(isOpen);
-  const [isAnimatingOut, setIsAnimatingOut] = useState(false);
-  const isMountedRef = useRef(isOpen);
-
   const [encodedString, setEncodedString] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
   const canvasRef = useRef(null);
-  const mouseDownOnBackdrop = useRef(false);
   const copiedTimerRef = useRef(null);
 
   useEffect(() => {
     if (isOpen) {
-      isMountedRef.current = true;
-      setIsMounted(true);
-      setIsAnimatingOut(false);
       setCopied(false);
-    } else if (isMountedRef.current) {
-      setIsAnimatingOut(true);
-      const timer = setTimeout(() => {
-        isMountedRef.current = false;
-        setIsMounted(false);
-        setIsAnimatingOut(false);
-      }, FADE_OUT_DURATION);
-      return () => clearTimeout(timer);
+      setCopyError('');
     }
   }, [isOpen]);
 
   const renderQR = useCallback(async () => {
-    if (!canvasRef.current || isEmptyGrid(brightness)) return;
+    if (!canvasRef.current || isGridEmpty(brightness)) return;
 
     const encoded = encodePattern(brightness);
     setEncodedString(encoded);
@@ -81,49 +64,43 @@ export default function QRCodeModal({ isOpen, brightness, onClose }) {
   }, [brightness]);
 
   useEffect(() => {
-    if (isOpen && isMounted && !isEmptyGrid(brightness)) {
+    if (isOpen && !isGridEmpty(brightness)) {
       renderQR();
     }
-  }, [isOpen, isMounted, brightness, renderQR]);
+  }, [isOpen, brightness, renderQR]);
+
+  useEffect(() => {
+    return () => clearTimeout(copiedTimerRef.current);
+  }, []);
 
   const handleCopy = useCallback(async () => {
     if (!encodedString) return;
-    await navigator.clipboard.writeText(encodedString);
-    setCopied(true);
-    clearTimeout(copiedTimerRef.current);
-    copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
+
+    if (!navigator.clipboard?.writeText) {
+      setCopyError('Clipboard API is not available in your browser');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(encodedString);
+      setCopied(true);
+      setCopyError('');
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch (error) {
+      setCopyError('Failed to copy to clipboard. Please try again.');
+      console.error('Clipboard error:', error);
+    }
   }, [encodedString]);
 
-  if (!isMounted) return null;
-
-  const empty = isEmptyGrid(brightness);
-  const animStyle =
-    isOpen && !isAnimatingOut
-      ? { opacity: 1, transition: `opacity ${FADE_OUT_DURATION}ms ease` }
-      : { opacity: 0, transition: `opacity ${FADE_OUT_DURATION}ms ease` };
+  const empty = isGridEmpty(brightness);
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(0,0,0,0.7)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-        ...animStyle,
-      }}
-      onMouseDown={(e) => {
-        mouseDownOnBackdrop.current = e.target === e.currentTarget;
-      }}
-      onMouseUp={(e) => {
-        if (mouseDownOnBackdrop.current && e.target === e.currentTarget) onClose();
-        mouseDownOnBackdrop.current = false;
-      }}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="QR code modal"
+      testId="qr-modal-backdrop"
     >
       <div
         style={{
@@ -139,6 +116,7 @@ export default function QRCodeModal({ isOpen, brightness, onClose }) {
       >
         <button
           data-testid="qr-modal-close"
+          aria-label="Close QR code modal"
           onClick={onClose}
           style={{
             position: 'absolute',
@@ -191,9 +169,26 @@ export default function QRCodeModal({ isOpen, brightness, onClose }) {
             >
               {copied ? 'Copied!' : 'Copy Pattern Code'}
             </button>
+
+            {copyError && (
+              <div
+                data-testid="copy-error"
+                style={{
+                  color: '#ff6b6b',
+                  fontSize: '13px',
+                  marginBottom: '12px',
+                  padding: '8px',
+                  backgroundColor: 'rgba(255, 107, 107, 0.1)',
+                  borderRadius: '4px',
+                  border: '1px solid rgba(255, 107, 107, 0.3)',
+                }}
+              >
+                {copyError}
+              </div>
+            )}
           </>
         )}
       </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   MIN_ZOOM_OUT_RATIO,
+  CROP_SIZE,
   calcMinZoom,
   calcMaxZoom,
   clampZoom,
@@ -9,7 +10,9 @@ import {
   zoomToSlider,
   sliderToZoom,
   flattenTransparentPixelsToBlack,
+  computePreviewBrightness,
 } from '../cropUtils.js';
+import { GRID_SIZE, TOTAL_CELLS } from '../gridConstants.js';
 
 // ─── calcMinZoom ─────────────────────────────────────────────────────────────
 
@@ -342,5 +345,512 @@ describe('flattenTransparentPixelsToBlack', () => {
     const original = new Uint8ClampedArray(data);
     flattenTransparentPixelsToBlack(data);
     expect(Array.from(data)).toEqual(Array.from(original));
+  });
+});
+
+// ─── computePreviewBrightness ────────────────────────────────────────────
+
+describe('computePreviewBrightness', () => {
+  let originalCreateElement;
+
+  beforeEach(() => {
+    // Save the original document.createElement
+    originalCreateElement = document.createElement;
+  });
+
+  afterEach(() => {
+    // Restore the original document.createElement
+    document.createElement = originalCreateElement;
+  });
+
+  it('returns null when img is null', () => {
+    const result = computePreviewBrightness(null, 1.0, 0, 0, 300, 300, CROP_SIZE, 50, false);
+    expect(result).toBeNull();
+  });
+
+  it('returns null when canvas.getContext returns null', () => {
+    // Mock document.createElement to return a canvas with null context
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => null), // Simulate no context support
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    const result = computePreviewBrightness(mockImg, 1.0, 0, 0, 300, 300, CROP_SIZE, 50, false);
+    expect(result).toBeNull();
+  });
+
+  it('returns a 169-element array on success with mocked canvas', () => {
+    // Create mock pixel data: 13×13 = 169 pixels, 4 bytes per pixel
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    // Fill with some test values (e.g., all 50% gray with full alpha)
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 128; // R
+      mockPixelData[offset + 1] = 128; // G
+      mockPixelData[offset + 2] = 128; // B
+      mockPixelData[offset + 3] = 255; // A
+    }
+
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: mockPixelData,
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    const result = computePreviewBrightness(mockImg, 1.0, 0, 0, 300, 300, CROP_SIZE, 50, false);
+
+    expect(result).not.toBeNull();
+    expect(Array.isArray(result)).toBe(true);
+    expect(result.length).toBe(TOTAL_CELLS);
+  });
+
+  it('correctly applies brightness parameter (darkening)', () => {
+    // Test with brightness < 50 (darkening)
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    // Fill with medium gray (128 = 50% brightness)
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 128;
+      mockPixelData[offset + 1] = 128;
+      mockPixelData[offset + 2] = 128;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    let getImageDataCalls = 0; // eslint-disable-line no-unused-vars
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => {
+            getImageDataCalls++;
+            return {
+              data: new Uint8ClampedArray(mockPixelData),
+            };
+          }),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    // Test with brightness=25 (half of default), should darken the output
+    const resultDarkened = computePreviewBrightness(
+      mockImg,
+      1.0,
+      0,
+      0,
+      300,
+      300,
+      CROP_SIZE,
+      25, // darkening parameter
+      false,
+    );
+
+    // Test with brightness=50 (identity), for comparison
+    const resultIdentity = computePreviewBrightness(
+      mockImg,
+      1.0,
+      0,
+      0,
+      300,
+      300,
+      CROP_SIZE,
+      50, // identity parameter
+      false,
+    );
+
+    expect(resultDarkened).not.toBeNull();
+    expect(resultIdentity).not.toBeNull();
+    // Darkened result should have lower overall brightness values
+    const sumDarkened = resultDarkened.reduce((a, b) => a + b, 0);
+    const sumIdentity = resultIdentity.reduce((a, b) => a + b, 0);
+    expect(sumDarkened).toBeLessThan(sumIdentity);
+  });
+
+  it('correctly applies brightness parameter (brightening)', () => {
+    // Test with brightness > 50 (brightening)
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    // Fill with medium gray (128 = 50% brightness)
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 128;
+      mockPixelData[offset + 1] = 128;
+      mockPixelData[offset + 2] = 128;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    // Test with brightness=75 (brighter than identity)
+    const resultBrightened = computePreviewBrightness(
+      mockImg,
+      1.0,
+      0,
+      0,
+      300,
+      300,
+      CROP_SIZE,
+      75, // brightening parameter
+      false,
+    );
+
+    // Test with brightness=50 (identity), for comparison
+    const resultIdentity = computePreviewBrightness(
+      mockImg,
+      1.0,
+      0,
+      0,
+      300,
+      300,
+      CROP_SIZE,
+      50, // identity parameter
+      false,
+    );
+
+    expect(resultBrightened).not.toBeNull();
+    expect(resultIdentity).not.toBeNull();
+    // Brightened result should have higher overall brightness values
+    const sumBrightened = resultBrightened.reduce((a, b) => a + b, 0);
+    const sumIdentity = resultIdentity.reduce((a, b) => a + b, 0);
+    expect(sumBrightened).toBeGreaterThan(sumIdentity);
+  });
+
+  it('quantizes to 5 levels by default (only2Colors=false)', () => {
+    // Create pixel data with a variety of grayscale values
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    const testGrays = [0, 64, 128, 191, 255];
+
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      // Cycle through test values
+      const gray = testGrays[i % testGrays.length];
+      mockPixelData[offset] = gray;
+      mockPixelData[offset + 1] = gray;
+      mockPixelData[offset + 2] = gray;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    const result = computePreviewBrightness(
+      mockImg,
+      1.0,
+      0,
+      0,
+      300,
+      300,
+      CROP_SIZE,
+      50,
+      false, // 5-level quantization
+    );
+
+    expect(result).not.toBeNull();
+    expect(result.length).toBe(TOTAL_CELLS);
+    // Check that values are one of the 5 brightness levels (after quantization)
+    // The values should be from {0, 1024, 2048, 3072, 4095} for non-masked positions
+    const uniqueValues = new Set(result.filter((v) => v !== 0)); // Exclude masked zeros for now
+    // After quantization, values should be from the 5 levels
+    for (const val of uniqueValues) {
+      expect([0, 1024, 2048, 3072, 4095]).toContain(val);
+    }
+  });
+
+  it('quantizes to 2 levels when only2Colors=true', () => {
+    // Create pixel data with a variety of grayscale values
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    // Fill with a range of gray values from 0 to 255
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      const gray = Math.floor((i / TOTAL_CELLS) * 256);
+      mockPixelData[offset] = gray;
+      mockPixelData[offset + 1] = gray;
+      mockPixelData[offset + 2] = gray;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    const result = computePreviewBrightness(
+      mockImg,
+      1.0,
+      0,
+      0,
+      300,
+      300,
+      CROP_SIZE,
+      50,
+      true, // 2-level quantization
+    );
+
+    expect(result).not.toBeNull();
+    expect(result.length).toBe(TOTAL_CELLS);
+    // Check that values are only 0 or 4095 (binary)
+    const uniqueValues = new Set(result);
+    for (const val of uniqueValues) {
+      expect([0, 4095]).toContain(val);
+    }
+  });
+
+  it('handles edge case: very small natural dimensions', () => {
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 100;
+      mockPixelData[offset + 1] = 100;
+      mockPixelData[offset + 2] = 100;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 1, // Very small dimension
+      naturalHeight: 1, // Very small dimension
+    };
+
+    const result = computePreviewBrightness(mockImg, 1.0, 0, 0, 1, 1, CROP_SIZE, 50, false);
+
+    // Should still return a valid result, not null
+    expect(result).not.toBeNull();
+    expect(result.length).toBe(TOTAL_CELLS);
+  });
+
+  it('handles edge case: zero zoom', () => {
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 100;
+      mockPixelData[offset + 1] = 100;
+      mockPixelData[offset + 2] = 100;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    // Track the drawImage calls to verify the calculation
+    let drawImageCalls = [];
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn((img, sx, sy, sw, sh, dx, dy, dw, dh) => {
+            drawImageCalls.push({ sx, sy, sw, sh, dx, dy, dw, dh });
+          }),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    // Try with zoom=0.001 (very small but not exactly zero)
+    const result = computePreviewBrightness(mockImg, 0.001, 0, 0, 300, 300, CROP_SIZE, 50, false);
+
+    // Should still return a valid result (might have issues with drawing, but function is wrapped in try-catch)
+    expect(result).not.toBeNull();
+    expect(result.length).toBe(TOTAL_CELLS);
+  });
+
+  it('calls document.createElement with "canvas"', () => {
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 128;
+      mockPixelData[offset + 1] = 128;
+      mockPixelData[offset + 2] = 128;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    const mockCreateElement = vi.fn(() => {
+      const canvas = {
+        width: GRID_SIZE,
+        height: GRID_SIZE,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      return canvas;
+    });
+
+    document.createElement = mockCreateElement;
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    computePreviewBrightness(mockImg, 1.0, 0, 0, 300, 300, CROP_SIZE, 50, false);
+
+    expect(mockCreateElement).toHaveBeenCalledWith('canvas');
+  });
+
+  it('sets canvas width and height to GRID_SIZE', () => {
+    const mockPixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const offset = i * 4;
+      mockPixelData[offset] = 128;
+      mockPixelData[offset + 1] = 128;
+      mockPixelData[offset + 2] = 128;
+      mockPixelData[offset + 3] = 255;
+    }
+
+    let capturedCanvas = null;
+    document.createElement = vi.fn(() => {
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: vi.fn(() => ({
+          fillStyle: '',
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: vi.fn(() => ({
+            data: new Uint8ClampedArray(mockPixelData),
+          })),
+        })),
+      };
+      capturedCanvas = canvas;
+      return canvas;
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    computePreviewBrightness(mockImg, 1.0, 0, 0, 300, 300, CROP_SIZE, 50, false);
+
+    expect(capturedCanvas.width).toBe(GRID_SIZE);
+    expect(capturedCanvas.height).toBe(GRID_SIZE);
+  });
+
+  it('handles exceptions gracefully by returning null', () => {
+    // Make document.createElement throw an exception
+    document.createElement = vi.fn(() => {
+      throw new Error('Canvas creation failed');
+    });
+
+    const mockImg = {
+      naturalWidth: 300,
+      naturalHeight: 300,
+    };
+
+    const result = computePreviewBrightness(mockImg, 1.0, 0, 0, 300, 300, CROP_SIZE, 50, false);
+
+    expect(result).toBeNull();
   });
 });

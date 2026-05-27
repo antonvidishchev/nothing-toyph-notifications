@@ -5,7 +5,8 @@
  * and deserializing/validating imported JSON files back into grid state.
  */
 
-import { GRID_SIZE, TOTAL_CELLS, CIRCULAR_MASK, BRIGHTNESS_LEVELS } from './gridConstants.js';
+import { GRID_SIZE, TOTAL_CELLS, BRIGHTNESS_LEVELS } from './gridConstants.js';
+import { maskGrid } from './gridHelpers.js';
 
 /**
  * Snap a numeric value to the nearest valid brightness level.
@@ -50,9 +51,7 @@ export function snapToNearestLevel(value) {
 export function buildExportData(grid) {
   // Enforce inactive positions at 0 and clamp active values to valid range.
   // Continuous values are preserved (no snapping to 5 levels).
-  const brightness = grid.map((val, i) =>
-    CIRCULAR_MASK[i] ? Math.max(0, Math.min(4095, Math.round(val))) : 0,
-  );
+  const brightness = maskGrid(grid).map((val) => Math.max(0, Math.min(4095, Math.round(val))));
 
   return {
     device: 'Phone4aPro',
@@ -111,10 +110,7 @@ export function validateImportData(data) {
   }
 
   // Clamp to [0, 4095] and enforce circular mask (no snapping to 5 levels)
-  const grid = brightness.map((val, i) => {
-    if (!CIRCULAR_MASK[i]) return 0;
-    return Math.max(0, Math.min(4095, val));
-  });
+  const grid = maskGrid(brightness).map((val) => Math.max(0, Math.min(4095, val)));
 
   return { valid: true, grid };
 }

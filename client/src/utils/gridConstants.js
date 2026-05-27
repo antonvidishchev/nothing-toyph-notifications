@@ -18,18 +18,6 @@ export const TOTAL_CELLS = GRID_SIZE * GRID_SIZE; // 169
 export const BRIGHTNESS_LEVELS = [0, 1024, 2048, 3072, 4095];
 
 /**
- * Mapping from brightness value to CSS grayscale color.
- * Provides visually distinct shades from dark to white.
- */
-export const BRIGHTNESS_COLORS = {
-  0: '#222',
-  1024: '#555',
-  2048: '#888',
-  3072: '#bbb',
-  4095: '#fff',
-};
-
-/**
  * Circular mask for the 13×13 grid.
  *
  * true  = active LED position (interactive)

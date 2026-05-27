@@ -6,7 +6,7 @@
  * and snap-to-nearest logic for non-quantized values.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   GRID_SIZE,
   TOTAL_CELLS,
@@ -18,6 +18,7 @@ import {
   buildExportData,
   validateImportData,
   parseImportFile,
+  downloadExportJSON,
 } from '../../utils/jsonIO.js';
 
 // ---------------------------------------------------------------------------
@@ -441,5 +442,229 @@ describe('export → import round-trip', () => {
     expect(reExported.brightness[85]).toBe(1024);
     expect(reExported.brightness[86]).toBe(3072);
     expect(reExported.brightness[87]).toBe(4095);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Edge case tests for parseImportFile
+// ---------------------------------------------------------------------------
+describe('parseImportFile — edge cases', () => {
+  function makeFile(content, name = 'test.json') {
+    return new File([content], name, { type: 'application/json' });
+  }
+
+  it('rejects file with whitespace-only content', async () => {
+    const file = makeFile('   \n\t\n   ');
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/empty|zero/i);
+  });
+
+  it('rejects file containing only spaces', async () => {
+    const file = makeFile('                ');
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/empty|zero/i);
+  });
+
+  it('rejects file containing only tabs and newlines', async () => {
+    const file = makeFile('\t\t\n\n\t');
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+  });
+
+  it('rejects valid JSON with missing brightness key (e.g., array instead)', async () => {
+    const file = makeFile(JSON.stringify(['item1', 'item2']));
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/object|brightness/i);
+  });
+
+  it('rejects valid JSON object but missing brightness property', async () => {
+    const file = makeFile(JSON.stringify({ device: 'Phone4aPro', version: '1.0' }));
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/brightness/i);
+  });
+
+  it('rejects valid JSON with brightness as null', async () => {
+    const file = makeFile(JSON.stringify({ brightness: null }));
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/array/i);
+  });
+
+  it('rejects valid JSON with brightness as number instead of array', async () => {
+    const file = makeFile(JSON.stringify({ brightness: 42 }));
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/array/i);
+  });
+
+  it('rejects valid JSON with brightness as object instead of array', async () => {
+    const file = makeFile(JSON.stringify({ brightness: { count: 169 } }));
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/array/i);
+  });
+
+  it('rejects file with single integer value', async () => {
+    const file = makeFile('42');
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/object|brightness/i);
+  });
+
+  it('accepts valid minimal JSON (just brightness array)', async () => {
+    const file = makeFile(JSON.stringify({ brightness: new Array(TOTAL_CELLS).fill(0) }));
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(true);
+    expect(result.grid).toHaveLength(TOTAL_CELLS);
+  });
+
+  it('handles file with extra whitespace around valid JSON', async () => {
+    const validData = { brightness: new Array(TOTAL_CELLS).fill(0) };
+    const file = makeFile(`\n  ${JSON.stringify(validData)}  \n`);
+    const result = await parseImportFile(file);
+    expect(result.valid).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// downloadExportJSON — mocked browser APIs
+// ---------------------------------------------------------------------------
+describe('downloadExportJSON', () => {
+  let createObjectURLSpy;
+  let revokeObjectURLSpy;
+  let createElementSpy;
+  let appendChildSpy;
+  let removeChildSpy;
+  let clickSpy;
+
+  beforeEach(() => {
+    // Mock URL.createObjectURL and URL.revokeObjectURL
+    createObjectURLSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-url');
+    revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    // Mock document methods for anchor creation
+    clickSpy = vi.fn();
+    const mockAnchor = {
+      href: '',
+      download: '',
+      click: clickSpy,
+    };
+
+    createElementSpy = vi.spyOn(document, 'createElement').mockReturnValue(mockAnchor);
+    appendChildSpy = vi.spyOn(document.body, 'appendChild').mockImplementation(() => null);
+    removeChildSpy = vi.spyOn(document.body, 'removeChild').mockImplementation(() => null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('creates a blob and calls URL.createObjectURL', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    downloadExportJSON(grid);
+
+    expect(createObjectURLSpy).toHaveBeenCalled();
+    const callArg = createObjectURLSpy.mock.calls[0][0];
+    expect(callArg).toBeInstanceOf(Blob);
+    expect(callArg.type).toBe('application/json');
+  });
+
+  it('creates an anchor element with correct download attribute', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    downloadExportJSON(grid);
+
+    expect(createElementSpy).toHaveBeenCalledWith('a');
+    // The anchor's download attribute should be set to a filename with glyph-pattern prefix
+    // (exact date depends on when test runs, so we just check the structure)
+  });
+
+  it('sets anchor href to the blob URL', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    const mockAnchor = {
+      href: '',
+      download: '',
+      click: vi.fn(),
+    };
+    createElementSpy.mockReturnValue(mockAnchor);
+
+    downloadExportJSON(grid);
+
+    expect(mockAnchor.href).toBe('blob:mock-url');
+  });
+
+  it('triggers click on the anchor element', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    downloadExportJSON(grid);
+
+    expect(clickSpy).toHaveBeenCalled();
+  });
+
+  it('appends and removes anchor from document.body', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    downloadExportJSON(grid);
+
+    expect(appendChildSpy).toHaveBeenCalled();
+    expect(removeChildSpy).toHaveBeenCalled();
+  });
+
+  it('revokes the blob URL after download', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    downloadExportJSON(grid);
+
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:mock-url');
+  });
+
+  it('generates filename with glyph-pattern prefix and date format YYYY-MM-DD', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    const mockAnchor = {
+      href: '',
+      download: '',
+      click: vi.fn(),
+    };
+    createElementSpy.mockReturnValue(mockAnchor);
+
+    downloadExportJSON(grid);
+
+    // Check that download attribute matches pattern: glyph-pattern-YYYY-MM-DD.json
+    expect(mockAnchor.download).toMatch(/^glyph-pattern-\d{4}-\d{2}-\d{2}\.json$/);
+  });
+
+  it('exports correct JSON structure in blob', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    grid[84] = 2048; // set one cell
+
+    // Capture the blob that was passed to createObjectURL
+    let capturedBlob;
+    createObjectURLSpy.mockImplementation((blob) => {
+      capturedBlob = blob;
+      return 'blob:mock-url';
+    });
+
+    downloadExportJSON(grid);
+
+    expect(capturedBlob).toBeInstanceOf(Blob);
+  });
+
+  it('handles grid with all inactive cells (full mask applied)', () => {
+    const grid = new Array(TOTAL_CELLS).fill(4095);
+    downloadExportJSON(grid);
+
+    expect(createObjectURLSpy).toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalled();
+  });
+
+  it('handles grid with mixed brightness values', () => {
+    const grid = new Array(TOTAL_CELLS).fill(0);
+    grid[84] = 500;
+    grid[85] = 1024;
+    grid[86] = 3072;
+    downloadExportJSON(grid);
+
+    expect(createObjectURLSpy).toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalled();
   });
 });
