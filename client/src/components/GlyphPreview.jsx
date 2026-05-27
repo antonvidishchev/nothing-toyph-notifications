@@ -1,9 +1,11 @@
+import { memo } from 'react';
 import {
   CIRCULAR_MASK,
   brightnessToColor,
   TOTAL_CELLS,
   GRID_SIZE,
 } from '../utils/gridConstants.js';
+import { createEmptyGrid } from '../utils/gridHelpers.js';
 
 const CELL_SIZE = 20;
 const GAP = 2;
@@ -12,16 +14,15 @@ const GAP = 2;
  * GlyphPreview — miniature 13x13 glyph grid for the CropModal live preview.
  *
  * Renders the same circular mask as the main grid:
- *   - 137 active cells shown as filled colored circles using BRIGHTNESS_COLORS
+ *   - 137 active cells shown as filled colored circles using the brightnessToColor function
  *   - 32 inactive corner positions shown as transparent (not rendered)
  *
  * @param {Object}       props
  * @param {number[]|null} props.brightness - 169-element brightness array, or null for all-zero
  */
-export default function GlyphPreview({ brightness }) {
+export default memo(function GlyphPreview({ brightness }) {
   // Default to all-zero array if brightness is null, undefined, or wrong length
-  const grid =
-    brightness && brightness.length === TOTAL_CELLS ? brightness : new Array(TOTAL_CELLS).fill(0);
+  const grid = brightness && brightness.length === TOTAL_CELLS ? brightness : createEmptyGrid();
 
   const rows = [];
   for (let row = 0; row < GRID_SIZE; row++) {
@@ -75,4 +76,4 @@ export default function GlyphPreview({ brightness }) {
       {rows}
     </div>
   );
-}
+});

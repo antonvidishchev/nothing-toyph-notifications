@@ -1,0 +1,25 @@
+.toolbar-button {
+  background-color: #333;
+  color: #fff;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 10px 20px;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  user-select: none;
+}
+
+.toolbar-button:hover {
+  background-color: #444;
+}
+
+.toolbar-button:active {
+  background-color: #666;
+  transform: scale(0.96);
+}
+
+.toolbar-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

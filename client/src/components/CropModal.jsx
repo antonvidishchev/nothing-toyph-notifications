@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import ColorModeSwitch from './ColorModeSwitch.jsx';
 import CropArea from './CropArea.jsx';
 import GlyphPreview from './GlyphPreview.jsx';
+import ModalShell from './ModalShell.jsx';
+import useColorMode from '../hooks/useColorMode.js';
 import useMediaQuery from '../hooks/useMediaQuery.js';
 import {
   CROP_SIZE,
@@ -12,36 +15,9 @@ import {
   computePreviewBrightness,
 } from '../utils/cropUtils.js';
 import { CIRCULAR_MASK, invertBrightness } from '../utils/gridConstants.js';
-
-/** Duration (ms) of the fade-out animation — must match the CSS animation below. */
-const FADE_OUT_DURATION = 150;
+import { COLOR_MODE_FIVE, COLOR_MODE_TWO } from '../utils/colorMode.js';
 
 const CIRCLE_R = CROP_SIZE / 2;
-const COLOR_MODE_COOKIE_NAME = 'glyph_color_mode';
-const COLOR_MODE_FIVE = '5';
-const COLOR_MODE_TWO = '2';
-const COLOR_MODE_MAX_AGE_SECONDS = 31536000;
-
-function readColorModeCookie() {
-  if (typeof document === 'undefined') return COLOR_MODE_TWO;
-
-  const prefix = `${COLOR_MODE_COOKIE_NAME}=`;
-  const entry = document.cookie
-    .split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(prefix));
-
-  if (!entry) return COLOR_MODE_TWO;
-  const value = decodeURIComponent(entry.slice(prefix.length));
-  if (value === COLOR_MODE_TWO || value === COLOR_MODE_FIVE) return value;
-  return COLOR_MODE_TWO;
-}
-
-function writeColorModeCookie(mode) {
-  if (typeof document === 'undefined') return;
-  const normalizedMode = mode === COLOR_MODE_TWO ? COLOR_MODE_TWO : COLOR_MODE_FIVE;
-  document.cookie = `${COLOR_MODE_COOKIE_NAME}=${normalizedMode}; path=/; max-age=${COLOR_MODE_MAX_AGE_SECONDS}; SameSite=Lax`;
-}
 
 function applyInvertIfNeeded(brightnessGrid, isInverted) {
   if (!isInverted || !Array.isArray(brightnessGrid)) return brightnessGrid;
@@ -79,39 +55,6 @@ export default function CropModal({
   colorMode: controlledColorMode,
   onColorModeChange,
 }) {
-  // ─── Fade-out animation state ────────────────────────────────────────────────
-  // Keep the modal in the DOM during the close animation instead of unmounting
-  // immediately.  isMounted controls DOM presence; isAnimatingOut applies the
-  // reverse (fade-out) CSS animation.
-  const [isMounted, setIsMounted] = useState(isOpen);
-  const [isAnimatingOut, setIsAnimatingOut] = useState(false);
-  // Ref mirrors isMounted so the isOpen effect can read current value without
-  // adding isMounted to its dependency array (which would re-run on every mount).
-  const isMountedRef = useRef(isOpen);
-
-  useEffect(() => {
-    if (isOpen) {
-      // Opening: ensure mounted and not animating out
-      isMountedRef.current = true;
-      setIsMounted(true);
-      setIsAnimatingOut(false);
-    } else if (isMountedRef.current) {
-      // Closing: start fade-out, then unmount after animation completes
-      setIsAnimatingOut(true);
-      const timer = setTimeout(() => {
-        isMountedRef.current = false;
-        setIsMounted(false);
-        setIsAnimatingOut(false);
-      }, FADE_OUT_DURATION);
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen]);
-
-  // ─── Modal dismiss tracking ──────────────────────────────────────────────────
-  // Track whether the pointer-down started on the backdrop (not inside the panel).
-  // Only a complete backdrop click (mousedown + mouseup on backdrop) should dismiss.
-  const mouseDownOnBackdrop = useRef(false);
-
   // ─── Image loading state ─────────────────────────────────────────────────────
   const [imgSrc, setImgSrc] = useState(null);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -135,11 +78,17 @@ export default function CropModal({
   // colorMode: '5' (five-level quantization) or '2' (black/white quantization)
   const [brightness, setBrightness] = useState(50);
   const [brightnessText, setBrightnessText] = useState('50');
-  const [localColorMode, setLocalColorMode] = useState(() => readColorModeCookie());
+  const {
+    colorMode: uncontrolledColorMode,
+    setColorMode: setUncontrolledColorMode,
+    only2Colors: uncontrolledOnly2Colors,
+  } = useColorMode();
   const hasControlledColorMode =
     controlledColorMode === COLOR_MODE_FIVE || controlledColorMode === COLOR_MODE_TWO;
-  const colorMode = hasControlledColorMode ? controlledColorMode : localColorMode;
-  const only2Colors = colorMode === COLOR_MODE_TWO;
+  const colorMode = hasControlledColorMode ? controlledColorMode : uncontrolledColorMode;
+  const only2Colors = hasControlledColorMode
+    ? controlledColorMode === COLOR_MODE_TWO
+    : uncontrolledOnly2Colors;
   const [isInverted, setIsInverted] = useState(false);
 
   // ─── Preview brightness state ─────────────────────────────────────────────────
@@ -187,13 +136,6 @@ export default function CropModal({
       URL.revokeObjectURL(url);
     };
   }, [file, isOpen]);
-
-  // Persist selected color mode across modal reopen/reload in uncontrolled mode.
-  useEffect(() => {
-    if (!hasControlledColorMode) {
-      writeColorModeCookie(localColorMode);
-    }
-  }, [hasControlledColorMode, localColorMode]);
 
   // ─── Callbacks from CropArea ─────────────────────────────────────────────────
 
@@ -277,43 +219,6 @@ export default function CropModal({
     isInverted,
   ]);
 
-  // ─── Keyboard dismiss ────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  // ─── Body scroll lock ────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [isOpen]);
-
-  if (!isMounted) return null;
-
-  // ─── Backdrop dismiss helpers ─────────────────────────────────────────────────
-  const handleBackdropMouseDown = (e) => {
-    mouseDownOnBackdrop.current = e.target === e.currentTarget;
-  };
-
-  const handleBackdropClick = (e) => {
-    if (e.target === e.currentTarget && mouseDownOnBackdrop.current) {
-      mouseDownOnBackdrop.current = false;
-      onClose();
-    }
-  };
-
-  // Prevent panel mouse events from reaching the backdrop
-  const stopPropagation = (e) => e.stopPropagation();
-
   // ─── Zoom slider handlers ─────────────────────────────────────────────────────
   const sliderValue = imgLoaded ? zoomToSlider(zoom, minZoom, maxZoom) : 0;
 
@@ -380,356 +285,283 @@ export default function CropModal({
       onColorModeChange?.(mode);
       return;
     }
-    setLocalColorMode(mode);
+    setUncontrolledColorMode(mode);
   };
 
   return (
-    <>
-      {/* Keyframe animations injected inline — no external CSS file needed */}
-      <style>{`
-        @keyframes cropModalFadeIn  { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes cropModalFadeOut { from { opacity: 1; } to { opacity: 0; } }
-      `}</style>
-
-      {/* Backdrop — fixed overlay covering the entire viewport */}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Crop modal"
+      testId="crop-modal-backdrop"
+    >
       <div
-        data-testid="crop-modal-backdrop"
-        data-closing={isAnimatingOut ? 'true' : undefined}
-        onMouseDown={handleBackdropMouseDown}
-        onClick={handleBackdropClick}
+        data-testid="crop-modal-panel"
         style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.75)',
+          backgroundColor: '#1a1a1a',
+          border: '1px solid #333',
+          borderRadius: '12px',
+          padding: '24px',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          animation: isAnimatingOut
-            ? `cropModalFadeOut ${FADE_OUT_DURATION}ms ease forwards`
-            : 'cropModalFadeIn 0.15s ease',
-          // Disable pointer events during fade-out so the closing modal
-          // cannot receive additional dismiss clicks.
-          pointerEvents: isAnimatingOut ? 'none' : undefined,
+          flexDirection: 'column',
+          gap: '16px',
+          width: isWide ? '680px' : '360px',
+          maxWidth: '90vw',
+          maxHeight: '90vh',
+          color: '#fff',
         }}
       >
-        {/* Modal panel — centered, dark theme, responsive */}
+        {/* Scrollable body — everything except button bar */}
         <div
-          data-testid="crop-modal-panel"
-          onClick={stopPropagation}
-          onMouseDown={stopPropagation}
+          data-testid="crop-modal-body"
           style={{
-            backgroundColor: '#1a1a1a',
-            border: '1px solid #333',
-            borderRadius: '12px',
-            padding: '24px',
             display: 'flex',
             flexDirection: 'column',
             gap: '16px',
-            width: isWide ? '680px' : '360px',
-            maxWidth: '90vw',
-            maxHeight: '90vh',
-            color: '#fff',
+            overflowY: 'auto',
+            flex: 1,
+            minHeight: 0,
           }}
         >
-          {/* Scrollable body — everything except button bar */}
+          {/* Top section — side-by-side on wide, stacked on narrow */}
           <div
-            data-testid="crop-modal-body"
             style={{
               display: 'flex',
-              flexDirection: 'column',
+              flexDirection: isWide ? 'row' : 'column',
               gap: '16px',
-              overflowY: 'auto',
-              flex: 1,
-              minHeight: 0,
+              alignItems: isWide ? 'flex-start' : 'center',
             }}
           >
-            {/* Top section — side-by-side on wide, stacked on narrow */}
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: isWide ? 'row' : 'column',
-                gap: '16px',
-                alignItems: isWide ? 'flex-start' : 'center',
-              }}
+            {/* Crop area — image with circular mask, pan/zoom interaction */}
+            <CropArea
+              imgSrc={imgSrc}
+              imgNaturalWidth={imgNaturalWidth}
+              imgNaturalHeight={imgNaturalHeight}
+              zoom={zoom}
+              panX={panX}
+              panY={panY}
+              minZoom={minZoom}
+              maxZoom={maxZoom}
+              imgLoaded={imgLoaded}
+              imgError={imgError}
+              onPan={handlePan}
+              onZoom={handleZoom}
+              onImageLoad={handleImageLoad}
+              onImageError={handleImageError}
+              imgRef={imgRef}
+            />
+
+            {/* Live glyph preview — miniature 13x13 grid showing crop result */}
+            <GlyphPreview brightness={previewBrightness} />
+          </div>
+
+          {/* Zoom slider — two-way bound with crop area zoom */}
+          <input
+            data-testid="zoom-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="0.1"
+            value={sliderValue}
+            disabled={!imgLoaded}
+            onChange={handleSliderChange}
+            style={{
+              width: '100%',
+              accentColor: '#fff',
+              cursor: imgLoaded ? 'pointer' : 'not-allowed',
+              backgroundColor: 'transparent',
+              opacity: imgLoaded ? 1 : 0.4,
+            }}
+          />
+
+          {/* Brightness slider + synced textbox */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <label
+              htmlFor="brightness-slider-input"
+              style={{ fontSize: '12px', color: '#aaa', minWidth: '60px', flexShrink: 0 }}
             >
-              {/* Crop area — image with circular mask, pan/zoom interaction */}
-              <CropArea
-                imgSrc={imgSrc}
-                imgNaturalWidth={imgNaturalWidth}
-                imgNaturalHeight={imgNaturalHeight}
-                zoom={zoom}
-                panX={panX}
-                panY={panY}
-                minZoom={minZoom}
-                maxZoom={maxZoom}
-                imgLoaded={imgLoaded}
-                imgError={imgError}
-                onPan={handlePan}
-                onZoom={handleZoom}
-                onImageLoad={handleImageLoad}
-                onImageError={handleImageError}
-                imgRef={imgRef}
-              />
-
-              {/* Live glyph preview — miniature 13x13 grid showing crop result */}
-              <GlyphPreview brightness={previewBrightness} />
-            </div>
-
-            {/* Zoom slider — two-way bound with crop area zoom */}
+              Brightness
+            </label>
             <input
-              data-testid="zoom-slider"
+              id="brightness-slider-input"
+              data-testid="brightness-slider"
               type="range"
               min="0"
               max="100"
-              step="0.1"
-              value={sliderValue}
+              step="1"
+              value={brightness}
               disabled={!imgLoaded}
-              onChange={handleSliderChange}
+              onChange={handleBrightnessSliderChange}
               style={{
-                width: '100%',
+                flex: 1,
                 accentColor: '#fff',
                 cursor: imgLoaded ? 'pointer' : 'not-allowed',
                 backgroundColor: 'transparent',
                 opacity: imgLoaded ? 1 : 0.4,
               }}
             />
-
-            {/* Brightness slider + synced textbox */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label
-                htmlFor="brightness-slider-input"
-                style={{ fontSize: '12px', color: '#aaa', minWidth: '60px', flexShrink: 0 }}
-              >
-                Brightness
-              </label>
-              <input
-                id="brightness-slider-input"
-                data-testid="brightness-slider"
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                value={brightness}
-                disabled={!imgLoaded}
-                onChange={handleBrightnessSliderChange}
-                style={{
-                  flex: 1,
-                  accentColor: '#fff',
-                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
-                  backgroundColor: 'transparent',
-                  opacity: imgLoaded ? 1 : 0.4,
-                }}
-              />
-              <input
-                data-testid="brightness-text"
-                type="text"
-                value={brightnessText}
-                disabled={!imgLoaded}
-                onChange={handleBrightnessTextChange}
-                onBlur={handleBrightnessTextBlur}
-                onKeyDown={handleBrightnessTextKeyDown}
-                style={{
-                  width: '40px',
-                  textAlign: 'center',
-                  backgroundColor: '#111',
-                  color: '#fff',
-                  border: '1px solid #333',
-                  borderRadius: '4px',
-                  padding: '2px 4px',
-                  fontSize: '12px',
-                  opacity: imgLoaded ? 1 : 0.4,
-                  flexShrink: 0,
-                }}
-              />
-            </div>
-
-            {/* Color mode segmented switch (5 Colors | 2 Colors) */}
-            <div
-              data-testid="color-mode-switch"
-              role="radiogroup"
-              aria-label="Color mode"
+            <input
+              data-testid="brightness-text"
+              type="text"
+              value={brightnessText}
+              disabled={!imgLoaded}
+              onChange={handleBrightnessTextChange}
+              onBlur={handleBrightnessTextBlur}
+              onKeyDown={handleBrightnessTextKeyDown}
               style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
+                width: '40px',
+                textAlign: 'center',
+                backgroundColor: '#111',
+                color: '#fff',
                 border: '1px solid #333',
-                borderRadius: '6px',
-                overflow: 'hidden',
-                opacity: imgLoaded ? 1 : 0.4,
-              }}
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={colorMode === COLOR_MODE_FIVE}
-                data-testid="color-mode-5-button"
-                disabled={!imgLoaded}
-                onClick={() => handleColorModeSelect(COLOR_MODE_FIVE)}
-                style={{
-                  backgroundColor: colorMode === COLOR_MODE_FIVE ? '#fff' : '#111',
-                  color: colorMode === COLOR_MODE_FIVE ? '#111' : '#fff',
-                  border: 'none',
-                  borderRight: '1px solid #333',
-                  padding: '6px 10px',
-                  fontSize: '12px',
-                  fontWeight: colorMode === COLOR_MODE_FIVE ? 'bold' : 'normal',
-                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
-                }}
-              >
-                5 Colors
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={colorMode === COLOR_MODE_TWO}
-                data-testid="color-mode-2-button"
-                disabled={!imgLoaded}
-                onClick={() => handleColorModeSelect(COLOR_MODE_TWO)}
-                style={{
-                  backgroundColor: colorMode === COLOR_MODE_TWO ? '#fff' : '#111',
-                  color: colorMode === COLOR_MODE_TWO ? '#111' : '#fff',
-                  border: 'none',
-                  padding: '6px 10px',
-                  fontSize: '12px',
-                  fontWeight: colorMode === COLOR_MODE_TWO ? 'bold' : 'normal',
-                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
-                }}
-              >
-                2 Colors
-              </button>
-            </div>
-
-            <label
-              data-testid="invert-colors-toggle"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                border: '1px solid #333',
-                borderRadius: '6px',
-                padding: '6px 10px',
+                borderRadius: '4px',
+                padding: '2px 4px',
                 fontSize: '12px',
-                cursor: imgLoaded ? 'pointer' : 'not-allowed',
                 opacity: imgLoaded ? 1 : 0.4,
-                userSelect: 'none',
+                flexShrink: 0,
               }}
-            >
-              <input
-                data-testid="invert-colors-checkbox"
-                type="checkbox"
-                checked={isInverted}
-                disabled={!imgLoaded}
-                onChange={(e) => setIsInverted(e.target.checked)}
-                style={{
-                  accentColor: '#fff',
-                  cursor: imgLoaded ? 'pointer' : 'not-allowed',
-                }}
-              />
-              <span style={{ color: '#fff', fontWeight: isInverted ? 'bold' : 'normal' }}>
-                Invert Colors
-              </span>
-            </label>
+            />
           </div>
 
-          {/* Button bar — always visible at bottom, outside scroll container */}
-          <div
-            data-testid="crop-modal-button-bar"
+          {/* Color mode segmented switch (5 Colors | 2 Colors) */}
+          <div style={{ opacity: imgLoaded ? 1 : 0.4 }}>
+            <ColorModeSwitch
+              colorMode={colorMode}
+              onColorModeChange={handleColorModeSelect}
+              testIdPrefix="crop"
+            />
+          </div>
+
+          <label
+            data-testid="invert-colors-toggle"
             style={{
               display: 'flex',
-              gap: '12px',
-              justifyContent: 'flex-end',
-              flexShrink: 0,
+              alignItems: 'center',
+              gap: '8px',
+              border: '1px solid #333',
+              borderRadius: '6px',
+              padding: '6px 10px',
+              fontSize: '12px',
+              cursor: imgLoaded ? 'pointer' : 'not-allowed',
+              opacity: imgLoaded ? 1 : 0.4,
+              userSelect: 'none',
             }}
           >
-            {/* Cancel — gray, secondary */}
-            <button
-              data-testid="crop-modal-cancel"
-              onClick={onClose}
+            <input
+              data-testid="invert-colors-checkbox"
+              type="checkbox"
+              checked={isInverted}
+              disabled={!imgLoaded}
+              onChange={(e) => setIsInverted(e.target.checked)}
               style={{
-                backgroundColor: '#333',
-                color: '#fff',
-                border: '1px solid #555',
-                borderRadius: '6px',
-                padding: '10px 20px',
-                fontSize: '14px',
-                cursor: 'pointer',
-                transition: 'background-color 0.15s ease, transform 0.1s ease',
+                accentColor: '#fff',
+                cursor: imgLoaded ? 'pointer' : 'not-allowed',
               }}
-              onMouseDown={(e) => {
-                e.currentTarget.style.backgroundColor = '#666';
-                e.currentTarget.style.transform = 'scale(0.96)';
-              }}
-              onMouseUp={(e) => {
-                e.currentTarget.style.backgroundColor = '#333';
-                e.currentTarget.style.transform = 'scale(1)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#333';
-                e.currentTarget.style.transform = 'scale(1)';
-              }}
-            >
-              Cancel
-            </button>
+            />
+            <span style={{ color: '#fff', fontWeight: isInverted ? 'bold' : 'normal' }}>
+              Invert Colors
+            </span>
+          </label>
+        </div>
 
-            {/* Confirm — green when preview is ready, grayed-out and disabled otherwise.
+        {/* Button bar — always visible at bottom, outside scroll container */}
+        <div
+          data-testid="crop-modal-button-bar"
+          style={{
+            display: 'flex',
+            gap: '12px',
+            justifyContent: 'flex-end',
+            flexShrink: 0,
+          }}
+        >
+          {/* Cancel — gray, secondary */}
+          <button
+            data-testid="crop-modal-cancel"
+            onClick={onClose}
+            style={{
+              backgroundColor: '#333',
+              color: '#fff',
+              border: '1px solid #555',
+              borderRadius: '6px',
+              padding: '10px 20px',
+              fontSize: '14px',
+              cursor: 'pointer',
+              transition: 'background-color 0.15s ease, transform 0.1s ease',
+            }}
+            onMouseDown={(e) => {
+              e.currentTarget.style.backgroundColor = '#666';
+              e.currentTarget.style.transform = 'scale(0.96)';
+            }}
+            onMouseUp={(e) => {
+              e.currentTarget.style.backgroundColor = '#333';
+              e.currentTarget.style.transform = 'scale(1)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = '#333';
+              e.currentTarget.style.transform = 'scale(1)';
+            }}
+          >
+            Cancel
+          </button>
+
+          {/* Confirm — green when preview is ready, grayed-out and disabled otherwise.
                 Synchronously recomputes brightness from current UI state on click to avoid
                 sending stale cached values when brightness/only2Colors changed within the
                 100ms debounce window. Falls back to cached previewBrightness if canvas
                 extraction fails (e.g. headless environment). */}
-            <button
-              data-testid="crop-modal-confirm"
-              disabled={previewBrightness === null}
-              onClick={() => {
-                if (previewBrightness === null) return;
-                // Bypass debounce: synchronously recompute from current UI state
-                const fresh = imgRef.current
-                  ? computePreviewBrightness(
-                      imgRef.current,
-                      zoom,
-                      panX,
-                      panY,
-                      imgNaturalWidth,
-                      imgNaturalHeight,
-                      CROP_SIZE,
-                      brightness,
-                      only2Colors,
-                    )
-                  : null;
-                onConfirm(applyInvertIfNeeded(fresh, isInverted) ?? previewBrightness);
-              }}
-              style={{
-                backgroundColor: previewBrightness !== null ? '#1a6b1a' : '#333',
-                color: previewBrightness !== null ? '#fff' : '#888',
-                border: `1px solid ${previewBrightness !== null ? '#2a8b2a' : '#444'}`,
-                borderRadius: '6px',
-                padding: '10px 20px',
-                fontSize: '14px',
-                fontWeight: 'bold',
-                cursor: previewBrightness !== null ? 'pointer' : 'not-allowed',
-                opacity: previewBrightness !== null ? 1 : 0.6,
-                transition: 'background-color 0.15s ease, transform 0.1s ease',
-              }}
-              onMouseDown={(e) => {
-                if (previewBrightness === null) return;
-                e.currentTarget.style.backgroundColor = '#2a8b2a';
-                e.currentTarget.style.transform = 'scale(0.96)';
-              }}
-              onMouseUp={(e) => {
-                if (previewBrightness === null) return;
-                e.currentTarget.style.backgroundColor = '#1a6b1a';
-                e.currentTarget.style.transform = 'scale(1)';
-              }}
-              onMouseLeave={(e) => {
-                if (previewBrightness === null) return;
-                e.currentTarget.style.backgroundColor = '#1a6b1a';
-                e.currentTarget.style.transform = 'scale(1)';
-              }}
-            >
-              Confirm
-            </button>
-          </div>
+          <button
+            data-testid="crop-modal-confirm"
+            disabled={previewBrightness === null}
+            onClick={() => {
+              if (previewBrightness === null) return;
+              // Bypass debounce: synchronously recompute from current UI state
+              const fresh = imgRef.current
+                ? computePreviewBrightness(
+                    imgRef.current,
+                    zoom,
+                    panX,
+                    panY,
+                    imgNaturalWidth,
+                    imgNaturalHeight,
+                    CROP_SIZE,
+                    brightness,
+                    only2Colors,
+                  )
+                : null;
+              onConfirm(applyInvertIfNeeded(fresh, isInverted) ?? previewBrightness);
+            }}
+            style={{
+              backgroundColor: previewBrightness !== null ? '#1a6b1a' : '#333',
+              color: previewBrightness !== null ? '#fff' : '#888',
+              border: `1px solid ${previewBrightness !== null ? '#2a8b2a' : '#444'}`,
+              borderRadius: '6px',
+              padding: '10px 20px',
+              fontSize: '14px',
+              fontWeight: 'bold',
+              cursor: previewBrightness !== null ? 'pointer' : 'not-allowed',
+              opacity: previewBrightness !== null ? 1 : 0.6,
+              transition: 'background-color 0.15s ease, transform 0.1s ease',
+            }}
+            onMouseDown={(e) => {
+              if (previewBrightness === null) return;
+              e.currentTarget.style.backgroundColor = '#2a8b2a';
+              e.currentTarget.style.transform = 'scale(0.96)';
+            }}
+            onMouseUp={(e) => {
+              if (previewBrightness === null) return;
+              e.currentTarget.style.backgroundColor = '#1a6b1a';
+              e.currentTarget.style.transform = 'scale(1)';
+            }}
+            onMouseLeave={(e) => {
+              if (previewBrightness === null) return;
+              e.currentTarget.style.backgroundColor = '#1a6b1a';
+              e.currentTarget.style.transform = 'scale(1)';
+            }}
+          >
+            Confirm
+          </button>
         </div>
       </div>
-    </>
+    </ModalShell>
   );
 }

@@ -208,7 +208,7 @@ describe('VAL-CROSS-002: Crop 2 Colors mode + Confirm → grid receives 2-level 
     // previewBrightness is now set (5-level grid), Confirm button is enabled.
 
     // Select 2 Colors mode — wrapped in act() to commit state + re-run effects
-    const twoColorButton = screen.getByTestId('color-mode-2-button');
+    const twoColorButton = screen.getByTestId('crop-color-mode-2-button');
     await act(async () => {
       fireEvent.click(twoColorButton);
     });
@@ -259,7 +259,7 @@ describe('VAL-CROSS-003: Crop 5 Colors mode + Confirm → grid receives 5-level 
 
     // Default mode is 2 Colors, so switch to 5 Colors before confirming.
     await act(async () => {
-      fireEvent.click(screen.getByTestId('color-mode-5-button'));
+      fireEvent.click(screen.getByTestId('crop-color-mode-5-button'));
     });
     await act(async () => {
       vi.advanceTimersByTime(150);
@@ -644,11 +644,11 @@ describe('VAL-CROSS-023: No console errors on full workflow', () => {
       fireEvent.change(brightnessSlider, { target: { value: '70' } });
 
       // 4. Switch to "2 Colors"
-      const twoColorButton = screen.getByTestId('color-mode-2-button');
+      const twoColorButton = screen.getByTestId('crop-color-mode-2-button');
       fireEvent.click(twoColorButton);
 
       // 5. Switch back to "5 Colors"
-      const fiveColorButton = screen.getByTestId('color-mode-5-button');
+      const fiveColorButton = screen.getByTestId('crop-color-mode-5-button');
       fireEvent.click(fiveColorButton);
 
       // 6. Confirm — closes modal and applies brightness to main grid

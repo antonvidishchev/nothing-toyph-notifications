@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import GlyphGrid from './components/GlyphGrid.jsx';
-import { TOTAL_CELLS } from './utils/gridConstants.js';
+import { createEmptyGrid } from './utils/gridHelpers.js';
 import { decodeInput } from './utils/qrPayload.js';
 
 export default function App() {
-  const [grid, setGrid] = useState(() => new Array(TOTAL_CELLS).fill(0));
+  const [grid, setGrid] = useState(() => createEmptyGrid());
   const [urlError, setUrlError] = useState(null);
 
   useEffect(() => {
@@ -65,7 +65,7 @@ export default function App() {
           textAlign: 'center',
         }}
       >
-        An app for designing and sharing Toyph glyph patterns ffor Nothing Phone (4a) Pro. Download
+        An app for designing and sharing Toyph glyph patterns for Nothing Phone (4a) Pro. Download
         JSON and use it in{' '}
         <a
           href="https://github.com/antonvidishchev/toyph"

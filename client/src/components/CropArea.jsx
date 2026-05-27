@@ -172,6 +172,14 @@ export default function CropArea({
     const pointers = pointersRef.current;
     pointers.delete(e.pointerId);
 
+    if (typeof e.currentTarget.releasePointerCapture === 'function') {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture was already released by the browser.
+      }
+    }
+
     const { panX: px, panY: py } = stateRef.current;
     const count = pointers.size;
 
@@ -246,6 +254,7 @@ export default function CropArea({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onContextMenu={(e) => e.preventDefault()}
       style={{
         position: 'relative',
         width: CROP_SIZE,

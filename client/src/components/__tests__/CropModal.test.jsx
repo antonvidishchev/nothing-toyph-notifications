@@ -346,8 +346,8 @@ describe('CropModal — background interaction blocking', () => {
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
     const backdrop = screen.getByTestId('crop-modal-backdrop');
     expect(backdrop.style.position).toBe('fixed');
-    // inset: 0 means top/right/bottom/left all set to 0 (stored without unit in jsdom)
-    expect(backdrop.style.inset).toBe('0');
+    // inset: 0 means top/right/bottom/left all set to 0 (jsdom returns with or without unit)
+    expect(backdrop.style.inset).toMatch(/^0(px)?$/);
   });
 
   it('backdrop has high z-index to sit above all background content', () => {
@@ -892,34 +892,34 @@ describe('CropModal — color mode switch', () => {
 
   it('renders segmented color mode switch', () => {
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
-    expect(screen.getByTestId('color-mode-switch')).toBeInTheDocument();
-    expect(screen.getByTestId('color-mode-5-button')).toBeInTheDocument();
-    expect(screen.getByTestId('color-mode-2-button')).toBeInTheDocument();
+    expect(screen.getByTestId('crop-color-mode-switch')).toBeInTheDocument();
+    expect(screen.getByTestId('crop-color-mode-5-button')).toBeInTheDocument();
+    expect(screen.getByTestId('crop-color-mode-2-button')).toBeInTheDocument();
   });
 
   it('defaults to 2 Colors mode when no cookie is present', () => {
     clearColorModeCookie();
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('crop-color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
   });
 
   it('switches to 2 Colors mode when 2 Colors button is clicked', async () => {
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
     await loadImageForControls();
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('crop-color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
   });
 
   it('switches back to 5 Colors mode when 5 Colors button is clicked', async () => {
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
     await loadImageForControls();
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(screen.getByTestId('color-mode-5-button'));
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByTestId('color-mode-5-button')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByTestId('crop-color-mode-5-button'));
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('crop-color-mode-5-button')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('renders both labels', () => {
@@ -931,14 +931,14 @@ describe('CropModal — color mode switch', () => {
   it('initializes from color mode cookie when present', () => {
     document.cookie = 'glyph_color_mode=2; path=/';
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('crop-color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
   });
 
   it('writes color mode cookie when mode changes', async () => {
     render(<CropModal isOpen={true} file={mockFile} onClose={vi.fn()} onConfirm={vi.fn()} />);
     await loadImageForControls();
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
     expect(document.cookie).toContain('glyph_color_mode=2');
   });
 });
@@ -1067,7 +1067,7 @@ describe('CropModal — brightness/only2Colors passed to computePreviewBrightnes
     await loadImage();
 
     // Select 2 Colors
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
     await act(async () => {
       vi.advanceTimersByTime(150);
     });
@@ -1083,11 +1083,11 @@ describe('CropModal — brightness/only2Colors passed to computePreviewBrightnes
     await loadImage();
 
     // Select 2 Colors then switch back to 5 Colors
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
     await act(async () => {
       vi.advanceTimersByTime(150);
     });
-    fireEvent.click(screen.getByTestId('color-mode-5-button'));
+    fireEvent.click(screen.getByTestId('crop-color-mode-5-button'));
     await act(async () => {
       vi.advanceTimersByTime(150);
     });
@@ -1149,15 +1149,15 @@ describe('CropModal — brightness reset + persisted color mode on new file', ()
     fireEvent.load(img);
 
     // Select 2 Colors mode
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
 
     // Switch to file2
     rerender(<CropModal isOpen={true} file={file2} onClose={vi.fn()} onConfirm={vi.fn()} />);
 
     // Color mode should remain 2 Colors (persisted preference)
-    expect(screen.getByTestId('color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('crop-color-mode-2-button')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('crop-color-mode-5-button')).toHaveAttribute('aria-checked', 'false');
   });
 });
 
@@ -1235,7 +1235,7 @@ describe('CropModal — Confirm uses fresh brightness (no stale debounce)', () =
     });
 
     // Switch to 2 Colors mode — starts a new debounce
-    fireEvent.click(screen.getByTestId('color-mode-2-button'));
+    fireEvent.click(screen.getByTestId('crop-color-mode-2-button'));
 
     // Click Confirm immediately (within debounce window)
     fireEvent.click(screen.getByTestId('crop-modal-confirm'));

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   rgbaToGrayscale,
   quantizeBrightness,
@@ -9,6 +9,7 @@ import {
   applyBrightnessToGray,
   adjustContrast,
   validateImageFile,
+  tryCanvasProcessing,
 } from '../imageProcessing.js';
 import { CIRCULAR_MASK, TOTAL_CELLS, BRIGHTNESS_LEVELS } from '../gridConstants.js';
 
@@ -628,5 +629,423 @@ describe('adjustContrast', () => {
     expect(adjustContrast(0, 25)).toBe(64);
     // base=255: 127.5 + (255 - 127.5)*0.5 = 127.5 + 63.75 = 191.25 → 191
     expect(adjustContrast(255, 25)).toBe(191);
+  });
+});
+
+// ─── tryCanvasProcessing ──────────────────────────────────────────────────────
+
+describe('tryCanvasProcessing', () => {
+  let originalCreateElement;
+  let originalImage;
+  let mockCtx;
+  let mockCanvas;
+  let mockImage;
+
+  beforeEach(() => {
+    // Create mock context with all needed methods
+    mockCtx = {
+      fillStyle: '',
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      getImageData: vi.fn(),
+    };
+
+    // Create mock canvas
+    mockCanvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn((type) => {
+        if (type === '2d') {
+          return mockCtx;
+        }
+        return null;
+      }),
+    };
+
+    // Create a shared mock image instance that tests can reference
+    mockImage = {
+      src: '',
+      onload: null,
+      onerror: null,
+    };
+
+    // Save original and replace document.createElement
+    originalCreateElement = document.createElement;
+    document.createElement = vi.fn(function (tag) {
+      if (tag === 'canvas') {
+        return mockCanvas;
+      }
+      return originalCreateElement.call(document, tag);
+    });
+
+    // Save and replace Image constructor
+    originalImage = globalThis.Image;
+    globalThis.Image = vi.fn(function () {
+      return mockImage;
+    });
+  });
+
+  afterEach(() => {
+    document.createElement = originalCreateElement;
+    globalThis.Image = originalImage;
+    vi.clearAllMocks();
+  });
+
+  it('returns a grid array when canvas is available and image loads successfully', async () => {
+    // Mock getImageData to return 13x13 RGBA data (all white)
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+
+    // Start the async processing
+    const promise = tryCanvasProcessing(file);
+
+    // Simulate image load
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    // Result should be a 169-element array
+    expect(result).not.toBeNull();
+    expect(Array.isArray(result)).toBe(true);
+    expect(result).toHaveLength(TOTAL_CELLS);
+    // All active cells should be 4095 (white)
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      if (CIRCULAR_MASK[i]) {
+        expect(result?.[i]).toBe(4095);
+      }
+    }
+  });
+
+  it('sets canvas width and height to GRID_SIZE (13)', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    await promise;
+
+    expect(mockCanvas.width).toBe(13);
+    expect(mockCanvas.height).toBe(13);
+  });
+
+  it('fills canvas with black before drawing image', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    await promise;
+
+    // Verify fillRect was called with correct parameters
+    expect(mockCtx.fillRect).toHaveBeenCalledWith(0, 0, 13, 13);
+    expect(mockCtx.fillStyle).toBe('#000000');
+  });
+
+  it('draws image stretched to 13×13', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    await promise;
+
+    // Verify drawImage was called with correct parameters (stretched to 13x13)
+    expect(mockCtx.drawImage).toHaveBeenCalledWith(mockImage, 0, 0, 13, 13);
+  });
+
+  it('returns null when canvas.getContext returns null', async () => {
+    mockCanvas.getContext.mockReturnValue(null);
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result).toBeNull();
+  });
+
+  it('returns null when image fails to load', async () => {
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onerror?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result).toBeNull();
+  });
+
+  it('returns null when canvas processing throws an error', async () => {
+    // Mock getImageData to throw an error
+    mockCtx.getImageData.mockImplementation(() => {
+      throw new Error('Canvas error');
+    });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    // Should return null because getImageData threw
+    expect(result).toBeNull();
+  });
+
+  it('revokes object URL after successful processing', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL');
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    await promise;
+
+    // Verify URL.revokeObjectURL was called
+    expect(revokeObjectURLSpy).toHaveBeenCalled();
+
+    revokeObjectURLSpy.mockRestore();
+  });
+
+  it('revokes object URL when image fails to load', async () => {
+    const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL');
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onerror?.();
+        resolve();
+      }, 0);
+    });
+
+    await promise;
+
+    // Verify URL.revokeObjectURL was called
+    expect(revokeObjectURLSpy).toHaveBeenCalled();
+
+    revokeObjectURLSpy.mockRestore();
+  });
+
+  it('creates object URL from file', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const createObjectURLSpy = vi.spyOn(URL, 'createObjectURL');
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    await promise;
+
+    expect(createObjectURLSpy).toHaveBeenCalledWith(file);
+
+    createObjectURLSpy.mockRestore();
+  });
+
+  it('handles corrupt/invalid pixel data gracefully', async () => {
+    // Return pixel data of incorrect size
+    mockCtx.getImageData.mockReturnValue({ data: new Uint8ClampedArray(100) });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    // Should return null due to processPixelData throwing
+    expect(result).toBeNull();
+  });
+
+  it('processes black image correctly', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    // Set alpha to 255 for opaque black
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      pixelData[i * 4 + 3] = 255;
+    }
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result).not.toBeNull();
+    // All cells should be 0 (black)
+    expect(result?.every((v) => v === 0)).toBe(true);
+  });
+
+  it('processes mid-gray image correctly', async () => {
+    // Create mid-gray (128,128,128,255) pixel data
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4);
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      pixelData[i * 4] = 128; // R
+      pixelData[i * 4 + 1] = 128; // G
+      pixelData[i * 4 + 2] = 128; // B
+      pixelData[i * 4 + 3] = 255; // A
+    }
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result).not.toBeNull();
+    // Active cells should be ~2056 (linear mapping of 128 to 0-4095)
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      if (CIRCULAR_MASK[i]) {
+        expect(result?.[i]).toBe(2056);
+      }
+    }
+  });
+
+  it('returns promise that resolves to array or null', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    expect(promise).toBeInstanceOf(Promise);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result === null || Array.isArray(result)).toBe(true);
+  });
+
+  it('handles null context when document is available', async () => {
+    mockCanvas.getContext.mockReturnValue(null);
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result).toBeNull();
+  });
+
+  it('applies circular mask to processed image', async () => {
+    const pixelData = new Uint8ClampedArray(TOTAL_CELLS * 4).fill(255);
+    mockCtx.getImageData.mockReturnValue({ data: pixelData });
+
+    const file = new File(['dummy'], 'test.png', { type: 'image/png' });
+    const promise = tryCanvasProcessing(file);
+
+    await new Promise((resolve) => {
+      setTimeout(() => {
+        mockImage.onload?.();
+        resolve();
+      }, 0);
+    });
+
+    const result = await promise;
+
+    expect(result).not.toBeNull();
+    // Verify that all inactive positions are 0 (due to circular mask)
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      if (!CIRCULAR_MASK[i]) {
+        expect(result?.[i]).toBe(0);
+      }
+    }
   });
 });
